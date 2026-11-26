@@ -1,4 +1,4 @@
-import { sb, q, state, sar, money, rateOf, accountById } from '../api.js';
+import { sb, q, state, sar, money, rateOf, accountById, CONTACT_METHODS, matchParty, waLink } from '../api.js';
 import { $, esc, num, round, today, modal, toast, busy, confirmDlg, options, formData, emptyRow, printModal } from '../ui.js';
 
 const TXT = {
@@ -30,9 +30,9 @@ export async function render(view, ctx) {
         <div class="value">${sar(kind === 'customer' ? totalBal : -totalBal)}</div></div>
     </div>
     <div class="card">
-      <div class="filters"><div class="f"><label>بحث</label><input id="fSearch" placeholder="اسم أو جوال"></div></div>
+      <div class="filters"><div class="f"><label>بحث</label><input id="fSearch" placeholder="اسم، جوال، حساب انستا/فيس، مدينة"></div></div>
       <div class="table-wrap"><table>
-        <thead><tr><th>الاسم</th>${kind === 'customer' ? '<th>النوع</th>' : ''}<th>الجوال</th><th class="num">الرصيد</th><th></th></tr></thead>
+        <thead><tr><th>الاسم</th>${kind === 'customer' ? '<th>النوع</th><th>التواصل</th><th>المدينة</th><th class="num">الطلبات</th><th>آخر طلب</th>' : '<th>الجوال</th>'}<th class="num">الرصيد</th><th></th></tr></thead>
         <tbody id="ptBody"></tbody>
       </table></div>
       <p class="small muted">${kind === 'customer' ? '«عليه» = مبلغ مستحق لنا عند العميل.' : '«له» = مبلغ مستحق علينا للمورد أو العامل (مشتريات آجلة أو أجور غير مدفوعة).'}</p>
@@ -40,18 +40,20 @@ export async function render(view, ctx) {
 
   function draw() {
     const s = $('#fSearch').value.trim();
-    const rows = list.filter((p) => !s || p.name.includes(s) || (p.phone || '').includes(s));
+    const rows = list.filter((p) => matchParty(p, s));
     $('#ptBody').innerHTML = rows.length ? rows.map((p) => `<tr>
       <td>${esc(p.name)} ${!p.active ? '<span class="badge">موقوف</span>' : ''}</td>
-      ${kind === 'customer' ? `<td><span class="badge ${p.customer_type === 'agent' ? 'black' : ''}">${p.customer_type === 'agent' ? 'وكيل' : 'تجزئة'}</span></td>` : ''}
-      <td>${esc(p.phone || '')}</td>
+      ${kind === 'customer' ? `<td><span class="badge ${p.customer_type === 'agent' ? 'black' : ''}">${p.customer_type === 'agent' ? 'وكيل' : 'عادي'}</span></td>
+        <td class="small">${esc(p.phone || '')}${p.contact_method ? `<br><span class="muted">${CONTACT_METHODS[p.contact_method] || ''} ${esc(p.contact_handle || '')}</span>` : ''}</td>
+        <td class="small">${esc(p.city || '')}</td>
+        <td class="num">${num(p.orders_count || 0)}</td><td class="small">${p.last_order || ''}</td>` : `<td>${esc(p.phone || '')}</td>`}
       <td class="num">${balText(p.balance_sar, kind)}</td>
       <td>
         <button class="btn light sm" data-stmt="${p.id}">كشف حساب</button>
         <button class="btn sm" data-pay="${p.id}">${T.pay}</button>
         <button class="icon-btn" data-edit="${p.id}">✎</button>
         <button class="icon-btn" data-del="${p.id}">🗑</button>
-      </td></tr>`).join('') : emptyRow(5);
+      </td></tr>`).join('') : emptyRow(9);
   }
   $('#fSearch').oninput = draw;
   draw();
@@ -80,13 +82,27 @@ function partyForm(p, kind) {
         ${kind === 'customer' ? `<div class="f"><label>نوع العميل (يحدد السعر)</label><select name="customer_type">
           <option value="retail" ${p.customer_type !== 'agent' ? 'selected' : ''}>تجزئة — السعر الرسمي</option>
           <option value="agent" ${p.customer_type === 'agent' ? 'selected' : ''}>وكيل — سعر الوكلاء</option></select></div>` : ''}
-        <div class="f"><label>الجوال</label><input name="phone" value="${esc(p.phone || '')}"></div>
+        <div class="f"><label>الجوال</label><input name="phone" value="${esc(p.phone || '')}" inputmode="tel"></div>
       </div>
+      ${kind === 'customer' ? `<div class="row">
+        <div class="f"><label>طريقة التواصل</label><select name="contact_method"><option value="">—</option>${Object.entries(CONTACT_METHODS).map(([k, v]) => `<option value="${k}" ${p.contact_method === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="f"><label>اسم الحساب (انستا/فيس…)</label><input name="contact_handle" value="${esc(p.contact_handle || '')}" placeholder="@username"></div>
+      </div>
+      <div class="row">
+        <div class="f"><label>المدينة</label><input name="city" value="${esc(p.city || '')}"></div>
+        <div class="f"><label>العنوان</label><input name="address" value="${esc(p.address || '')}"></div>
+      </div>` : ''}
       <div class="f"><label>رصيد افتتاحي (ر.س)</label><input type="number" step="any" name="opening_sar" value="${p.opening_sar || 0}">
         <span class="hint">موجب = ${kind === 'customer' ? 'عليه لنا' : 'لنا عنده'}، سالب = ${kind === 'customer' ? 'له عندنا' : 'له علينا'}</span></div>
       <label class="row" style="align-items:center;gap:6px"><input type="checkbox" name="active" ${p.active !== false ? 'checked' : ''}> مفعّل</label>
       <div class="f"><label>ملاحظات</label><input name="notes" value="${esc(p.notes || '')}"></div>
     </div>`;
+}
+
+function extraFields(d, kind) {
+  if (kind !== 'customer') return {};
+  return { contact_method: d.contact_method || null, contact_handle: d.contact_handle ? d.contact_handle.replace(/^@/, '') : null,
+    city: d.city || null, address: d.address || null };
 }
 
 function editDlg(p, kind, ctx) {
@@ -97,7 +113,7 @@ function editDlg(p, kind, ctx) {
     const d = formData(m.body);
     if (!d.name) throw new Error('أدخل الاسم');
     const row = { name: d.name, kind, customer_type: kind === 'customer' ? d.customer_type : null, phone: d.phone || null,
-      opening_sar: Number(d.opening_sar) || 0, active: d.active, notes: d.notes || null };
+      opening_sar: Number(d.opening_sar) || 0, active: d.active, notes: d.notes || null, ...extraFields(d, kind) };
     if (isNew) await q(sb.from('parties').insert(row));
     else await q(sb.from('parties').update(row).eq('id', p.id));
     toast('تم الحفظ');
@@ -115,7 +131,7 @@ export function quickParty(kind) {
       const d = formData(m.body);
       if (!d.name) throw new Error('أدخل الاسم');
       const [row] = await q(sb.from('parties').insert({ name: d.name, kind, customer_type: kind === 'customer' ? d.customer_type : null,
-        phone: d.phone || null, opening_sar: Number(d.opening_sar) || 0, active: true, notes: d.notes || null }).select());
+        phone: d.phone || null, opening_sar: Number(d.opening_sar) || 0, active: true, notes: d.notes || null, ...extraFields(d, kind) }).select());
       state.parties.push({ ...row, balance_sar: row.opening_sar });
       m.close();
       resolve(row);
@@ -161,15 +177,17 @@ function payDlg(p, reverse, ctx) {
 }
 
 async function statement(p, ctx) {
-  const [sales, purchases, costs, txs] = await Promise.all([
+  const [sales, purchases, costs, txs, rets] = await Promise.all([
     q(sb.from('sales').select('id, date, total, currency, total_sar').eq('customer_id', p.id)),
     q(sb.from('purchases').select('id, date, total_sar').eq('supplier_id', p.id)),
     q(sb.from('batch_costs').select('id, kind, description, total_amount, currency, total_sar, batches(id, code, date)').eq('party_id', p.id)),
     q(sb.from('transactions').select('id, date, direction, amount, currency, amount_sar, kind, notes, account_id').eq('party_id', p.id)),
+    q(sb.from('sale_returns').select('id, date, total, total_sar, sale_id, sales!inner(customer_id, currency)').eq('sales.customer_id', p.id)),
   ]);
   const KL = { labor_piece: 'أجرة على الحبة', labor_batch: 'أجرة على الدفعة', misc: 'نثريات' };
   const rows = [];
   for (const s of sales) rows.push({ date: s.date, desc: `فاتورة بيع #${s.id}`, orig: money(s.total, s.currency), dr: Number(s.total_sar), cr: 0 });
+  for (const r of rets) rows.push({ date: r.date, desc: `مرتجع من فاتورة #${r.sale_id}`, orig: money(r.total, r.sales.currency), dr: 0, cr: Number(r.total_sar) });
   for (const s of purchases) rows.push({ date: s.date, desc: `فاتورة شراء #${s.id}`, orig: '', dr: 0, cr: Number(s.total_sar) });
   for (const c of costs) rows.push({ date: c.batches?.date, desc: `${KL[c.kind]} — دفعة ${c.batches?.code || ''} ${c.description || ''}`, orig: money(c.total_amount, c.currency), dr: 0, cr: Number(c.total_sar) });
   for (const t of txs) {

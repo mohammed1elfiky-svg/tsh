@@ -1,6 +1,7 @@
 import { sb, q, rpc, state, sar, money, sarMulti, rateOf, fromSar, payFromOptions, parsePayFrom, materialLabel, UNIT_LABELS, curInfo } from '../api.js';
 import { $, $$, esc, num, round, today, monthStart, modal, toast, busy, confirmDlg, options, emptyRow, printModal } from '../ui.js';
 import { quickParty } from './parties.js';
+import { loadRecipes, currentVersion } from './recipes.js';
 
 export async function render(view, ctx) {
   if (location.hash.includes('new=1')) {
@@ -34,7 +35,9 @@ export async function render(view, ctx) {
       const items = [...b.batch_items].sort((x, y) => x.variants.size_ml - y.variants.size_ml);
       const done = items.every((i) => Number(i.remaining) === 0);
       return `<tr>
-        <td><b>${esc(b.code)}</b> ${done ? '<span class="badge">مباعة بالكامل</span>' : ''}</td>
+        <td><b>${esc(b.code)}</b> ${done ? '<span class="badge">مباعة بالكامل</span>' : ''}
+          ${b.kind === 'opening' ? '<span class="badge">افتتاحي</span>' : ''}
+          ${isAging(b) ? `<span class="badge amber">تحت التعتيق${b.ready_date ? ' حتى ' + b.ready_date : ''}</span> <button class="btn light sm" data-ready="${b.id}">جاهزة الآن</button>` : ''}</td>
         <td>${b.date}</td><td>${esc(b.products?.name)}</td>
         <td class="small">${items.map((i) => `${num(i.variants.size_ml)}مل: ${num(i.remaining)}/${num(i.qty)}`).join(' · ')}</td>
         <td class="small">${items.map((i) => `${num(i.variants.size_ml)}مل = ${sar(i.unit_cost_sar)}`).join('<br>')}</td>
@@ -44,6 +47,8 @@ export async function render(view, ctx) {
     }).join('') : emptyRow(7, 'لا توجد دفعات');
   }
   view.addEventListener('click', async (e) => {
+    const rd = e.target.closest('[data-ready]');
+    if (rd) return busy(rd, async () => { await q(sb.from('batches').update({ status: 'ready' }).eq('id', rd.dataset.ready)); toast('الدفعة صارت جاهزة للبيع'); ctx.refresh(); });
     const v = e.target.closest('[data-view]');
     if (v) return showBatch(Number(v.dataset.view), ctx);
     const del = e.target.closest('[data-del]');
@@ -57,6 +62,10 @@ export async function render(view, ctx) {
   $('#fTo').onchange = (e) => { f.to = e.target.value; load(); };
   $('#bNew').onclick = () => { location.hash = '#/batches?new=1'; };
   await load();
+}
+
+function isAging(b) {
+  return b.status === 'aging' && !(b.ready_date && b.ready_date <= today());
 }
 
 // ============ عرض دفعة ============
@@ -101,7 +110,8 @@ export async function showBatch(id) {
 }
 
 // ============ نموذج دفعة جديدة ============
-function batchForm(view, ctx) {
+async function batchForm(view, ctx) {
+  const recipes = await loadRecipes();
   const products = state.products.filter((p) => p.active);
   const mats = state.materials.filter((m) => m.active);
   const workers = state.parties.filter((p) => p.kind === 'supplier' && p.active);
@@ -119,6 +129,11 @@ function batchForm(view, ctx) {
         <div class="f"><label>التاريخ</label><input type="date" id="bDate" value="${today()}"></div>
         <div class="f"><label>رقم الدفعة (اختياري)</label><input id="bCode" placeholder="يتولّد تلقائياً"></div>
       </div>
+      <div class="row">
+        <div class="f"><label>الحالة</label><select id="bStatus"><option value="ready">جاهزة للبيع</option><option value="aging">تحت التعتيق</option></select></div>
+        <div class="f" id="bReadyF" style="display:none"><label>تصير جاهزة تلقائياً بتاريخ</label><input type="date" id="bReady"></div>
+        <div class="f"><label>التركيبة</label><div id="bRecipe" class="small muted">اختر العطر</div></div>
+      </div>
     </div>
 
     <div class="card">
@@ -131,6 +146,7 @@ function batchForm(view, ctx) {
 
     <div class="card">
       <h3>٢. الزيوت والكحول والمواد الإضافية <span class="small muted">تتوزع على الأحجام حسب الملي</span></h3>
+      <button class="btn sm" id="applyRecipe" type="button" style="display:none;margin-bottom:8px">⚗️ تطبيق التركيبة على الكميات</button>
       <table class="lines"><tbody id="sharedLines"></tbody></table>
       <button class="btn light sm" data-add="shared" type="button">+ مادة</button>
     </div>
@@ -202,8 +218,21 @@ function batchForm(view, ctx) {
   const body = { shared: '#sharedLines', pack: '#packLines', waste: '#wasteLines', labor: '#laborLines', misc: '#miscLines' };
   const add = (k, ...a) => $(body[k], view).insertAdjacentHTML('beforeend', tpl[k](...a));
 
+  let recipeVer = null;
   function loadSizes() {
     const pid = Number($('#bProduct').value);
+    const rec = recipes.find((r) => r.product_id === pid);
+    recipeVer = currentVersion(rec);
+    $('#bRecipe').innerHTML = recipeVer
+      ? `نسخة ${recipeVer.version}: ${[...recipeVer.recipe_items].sort((a, b) => a.sort - b.sort).map((i) => `${esc(i.label)} ${num(i.percent, 2)}%`).join(' · ')}`
+      : 'ما فيه تركيبة لهذا العطر — <a href="#/recipes">أنشئ تركيبة</a>';
+    $('#applyRecipe').style.display = recipeVer ? '' : 'none';
+    if (recipeVer?.aging_days) {
+      $('#bStatus').value = 'aging';
+      const d = new Date($('#bDate').value || today()); d.setDate(d.getDate() + recipeVer.aging_days);
+      $('#bReady').value = d.toISOString().slice(0, 10);
+      $('#bReadyF').style.display = '';
+    }
     variants = state.variants.filter((v) => v.product_id === pid && v.active);
     $('#sizes').innerHTML = variants.length ? variants.map((v) => `<tr><td><b>${num(v.size_ml)} مل</b></td>
       <td><input type="number" step="1" min="0" data-v="${v.id}" data-size="${v.size_ml}" placeholder="0"></td>
@@ -324,6 +353,24 @@ function batchForm(view, ctx) {
     }
     calc();
   });
+  $('#bStatus').onchange = () => { $('#bReadyF').style.display = $('#bStatus').value === 'aging' ? '' : 'none'; };
+  $('#applyRecipe').onclick = () => {
+    if (!recipeVer) return;
+    const totalMl = activeSizes().reduce((s, x) => s + x.qty * x.size, 0);
+    if (!totalMl) return toast('أدخل عدد الحبات لكل حجم أولاً', 'error');
+    const its = [...recipeVer.recipe_items].sort((a, b) => a.sort - b.sort);
+    const missing = its.filter((i) => !i.material_id || !matById(i.material_id)).map((i) => i.label);
+    $('#sharedLines', view).innerHTML = '';
+    for (const it of its) {
+      if (!it.material_id || !matById(it.material_id)) continue;
+      add('shared');
+      const tr = $('#sharedLines', view).lastElementChild;
+      tr.querySelector('[data-k=material_id]').value = it.material_id;
+      tr.querySelector('[data-k=qty]').value = round(totalMl * Number(it.percent) / 100, 1);
+    }
+    toast(missing.length ? `تم — هذي المواد غير مربوطة بالمخزون: ${missing.join('، ')}` : `تم تعبئة الكميات لـ ${num(totalMl)} مل`, missing.length ? 'error' : 'ok');
+    calc();
+  };
   $('#autoPack').onclick = () => {
     const sizes = activeSizes();
     if (!sizes.length) return toast('أدخل عدد الحبات أولاً', 'error');
@@ -373,6 +420,8 @@ function batchForm(view, ctx) {
     ];
     const id = await rpc('create_batch', { p: {
       product_id, date: $('#bDate').value, code: $('#bCode').value.trim(), notes: $('#bNotes').value || null, items, materials, costs,
+      status: $('#bStatus').value, ready_date: $('#bStatus').value === 'aging' ? $('#bReady').value : '',
+      recipe_version_id: recipeVer?.id || '',
     } });
     toast('تم حفظ الدفعة ✔');
     location.hash = '#/batches';

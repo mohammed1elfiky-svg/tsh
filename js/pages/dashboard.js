@@ -3,8 +3,9 @@ import { esc, num, monthStart, today, emptyRow } from '../ui.js';
 
 export async function render(view) {
   const pl = await rpc('profit_loss', { p_from: monthStart(), p_to: today() });
-  const gross = pl.sales - pl.cogs;
-  const net = gross + pl.other_income - pl.expenses - pl.salaries - pl.experiments;
+  const netSales = pl.sales - pl.returns;
+  const gross = netSales - (pl.cogs - pl.returns_cost);
+  const net = gross + pl.delivery_income + pl.other_income - pl.expenses - pl.salaries - pl.experiments - pl.marketing - pl.stock_loss;
 
   const totalSar = state.accounts.reduce((s, a) => s + Number(a.balance_sar), 0);
   const receivable = state.parties.filter((p) => p.balance_sar > 0.005).reduce((s, p) => s + Number(p.balance_sar), 0);
@@ -47,11 +48,11 @@ export async function render(view) {
 
     <h3>هذا الشهر</h3>
     <div class="grid" style="margin-bottom:18px">
-      <div class="stat"><div class="label">المبيعات (${pl.sales_count} فاتورة)</div><div class="value">${sar(pl.sales)}</div></div>
-      <div class="stat"><div class="label">تكلفة المبيعات</div><div class="value">${sar(pl.cogs)}</div></div>
+      <div class="stat"><div class="label">المبيعات (${pl.sales_count} فاتورة)</div><div class="value">${sar(netSales)}</div>${pl.returns ? `<div class="sub">بعد مرتجعات ${sar(pl.returns)}</div>` : ''}</div>
+      <div class="stat"><div class="label">تكلفة المبيعات</div><div class="value">${sar(pl.cogs - pl.returns_cost)}</div></div>
       <div class="stat"><div class="label">إجمالي الربح</div><div class="value ${gross < 0 ? 'out' : 'in'}">${sar(gross)}</div></div>
       <div class="stat"><div class="label">المصاريف + الرواتب</div><div class="value">${sar(pl.expenses + pl.salaries)}</div></div>
-      <div class="stat"><div class="label">خسائر التجارب</div><div class="value">${sar(pl.experiments)}</div></div>
+      <div class="stat"><div class="label">تجارب + عينات وهدايا + تالف</div><div class="value">${sar(pl.experiments + pl.marketing + pl.stock_loss)}</div></div>
       <div class="stat dark"><div class="label">صافي الربح</div><div class="value">${sar(net)}</div></div>
     </div>
 
@@ -69,7 +70,7 @@ export async function render(view) {
           <thead><tr><th>المنتج</th><th class="num">المتوفر</th><th class="num">القيمة</th></tr></thead>
           <tbody>${stock.length ? stock.map((v) => `
             <tr><td>${esc(variantLabel(v))}</td>
-            <td class="num">${Number(v.qty) <= 0 ? '<span class="badge red">نفد</span>' : num(v.qty)}</td>
+            <td class="num">${Number(v.qty) <= 0 ? '<span class="badge red">نفد</span>' : num(v.qty)}${Number(v.aging_qty) ? ` <span class="badge amber">+${num(v.aging_qty)} تعتيق</span>` : ''}</td>
             <td class="num">${sar(v.value_sar)}</td></tr>`).join('') : emptyRow(3, 'أضف منتجات من صفحة المنتجات')}
           </tbody>
         </table></div>

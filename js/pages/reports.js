@@ -57,23 +57,31 @@ export async function render(view) {
 
 async function plReport(f) {
   const pl = await rpc('profit_loss', { p_from: f.from, p_to: f.to });
-  const gross = pl.sales - pl.cogs;
+  const netSales = pl.sales - pl.returns;
+  const cogs = pl.cogs - pl.returns_cost;
+  const gross = netSales - cogs;
   const opex = pl.expenses + pl.salaries;
-  const net = gross + pl.other_income - opex - pl.experiments;
-  const pct = (v) => (pl.sales ? ` <span class="small muted">(${num(v / pl.sales * 100, 1)}%)</span>` : '');
+  const operating = gross + pl.delivery_income + pl.other_income - opex;
+  const net = operating - pl.experiments - pl.marketing - pl.stock_loss;
+  const pct = (v) => (netSales ? ` <span class="small muted">(${num(v / netSales * 100, 1)}%)</span>` : '');
   const cats = Object.entries(pl.expense_by_category || {}).sort((a, b) => b[1] - a[1]);
   return `<div class="card">
     <h3>قائمة الأرباح والخسائر <span class="small muted">${f.from} → ${f.to}</span></h3>
     <table class="pl-table">
       <tbody>
         <tr><td>المبيعات (${pl.sales_count} فاتورة)</td><td class="num">${sar(pl.sales)}</td></tr>
-        <tr><td>− تكلفة البضاعة المباعة (حسب تكلفة كل دفعة)</td><td class="num">(${sar(pl.cogs)})</td></tr>
+        ${pl.returns ? `<tr><td>− المرتجعات</td><td class="num">(${sar(pl.returns)})</td></tr>
+        <tr><td>صافي المبيعات</td><td class="num">${sar(netSales)}</td></tr>` : ''}
+        <tr><td>− تكلفة البضاعة المباعة (حسب تكلفة كل دفعة)</td><td class="num">(${sar(cogs)})</td></tr>
         <tr class="total"><td>إجمالي الربح${pct(gross)}</td><td class="num">${sar(gross)}</td></tr>
+        ${pl.delivery_income ? `<tr><td>+ رسوم توصيل محصّلة</td><td class="num">${sar(pl.delivery_income)}</td></tr>` : ''}
         ${pl.other_income ? `<tr><td>+ إيرادات أخرى</td><td class="num">${sar(pl.other_income)}</td></tr>` : ''}
         <tr><td>− المصاريف العامة</td><td class="num">(${sar(pl.expenses)})</td></tr>
         ${cats.map(([c, v]) => `<tr><td class="small muted" style="padding-right:30px">${esc(c)}</td><td class="num small muted">${sar(v)}</td></tr>`).join('')}
         <tr><td>− الرواتب</td><td class="num">(${sar(pl.salaries)})</td></tr>
-        <tr class="total"><td>الربح التشغيلي</td><td class="num">${sar(gross + pl.other_income - opex)}</td></tr>
+        <tr class="total"><td>الربح التشغيلي</td><td class="num">${sar(operating)}</td></tr>
+        <tr><td>− عينات وهدايا (تسويق)</td><td class="num">(${sar(pl.marketing)})</td></tr>
+        <tr><td>− تالف وفروقات جرد</td><td class="num">(${sar(pl.stock_loss)})</td></tr>
         <tr><td>− خسائر التجارب</td><td class="num">(${sar(pl.experiments)})</td></tr>
         <tr class="net"><td>صافي الربح${pct(net)}</td><td class="num">${sar(net)}</td></tr>
       </tbody>

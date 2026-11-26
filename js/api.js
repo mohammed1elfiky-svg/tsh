@@ -1,9 +1,9 @@
 // الاتصال بقاعدة البيانات والبيانات المرجعية
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { num, esc } from './ui.js';
 
-export const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+// المكتبة محفوظة داخل الموقع (js/vendor) عشان ما نعتمد على مواقع خارجية
+export const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 export const state = {
   user: null,
@@ -180,4 +180,40 @@ export function materialLabel(m) {
 }
 export function partyById(id) {
   return state.parties.find((p) => String(p.id) === String(id));
+}
+
+// ---------- أونلاين ----------
+export const CONTACT_METHODS = {
+  whatsapp: 'واتساب', instagram: 'انستقرام', facebook: 'فيسبوك', tiktok: 'تيك توك', snapchat: 'سناب شات', call: 'اتصال', other: 'أخرى',
+};
+
+export const DELIVERY_MODES = {
+  none: 'بدون توصيل / استلام',
+  prepaid: 'العميل حوّل رسوم التوصيل',
+  on_delivery: 'العميل يدفع للمندوب عند الاستلام',
+  free: 'توصيل مجاني (علينا)',
+};
+
+export const ADJ_KINDS = { sample: 'عينة / تيستر', gift: 'هدية', damage: 'تالف / مكسور', count: 'فرق جرد' };
+
+// تحويل الرقم لصيغة واتساب الدولية (اليمن 967 / السعودية 966)
+export function waPhone(phone) {
+  let p = String(phone || '').replace(/[^\d+]/g, '').replace(/^\+/, '').replace(/^00/, '');
+  if (!p) return '';
+  if (/^7\d{8}$/.test(p)) return '967' + p;          // يمني: 7xxxxxxxx
+  if (/^05\d{8}$/.test(p)) return '966' + p.slice(1); // سعودي: 05xxxxxxxx
+  if (/^5\d{8}$/.test(p)) return '966' + p;
+  return p;
+}
+
+export function waLink(phone, text) {
+  const p = waPhone(phone);
+  return `https://wa.me/${p}?text=${encodeURIComponent(text)}`;
+}
+
+// البحث عن عميل بأي حقل
+export function matchParty(p, s) {
+  if (!s) return true;
+  s = s.trim().toLowerCase().replace(/^@/, '');
+  return [p.name, p.phone, p.contact_handle, p.city].some((x) => String(x || '').toLowerCase().replace(/^@/, '').includes(s));
 }

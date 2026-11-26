@@ -41,6 +41,11 @@ export async function render(view, ctx) {
       </table></div>
     </div>
     <div class="card">
+      <h3>النسخة الاحتياطية</h3>
+      <p class="small muted">ينزّل كل بياناتك في ملف Excel (كل جدول في ورقة). احتفظ بنسخة كل أسبوع على جوالك أو في Google Drive.</p>
+      <button class="btn" id="backupBtn">⬇ تنزيل نسخة احتياطية (Excel)</button>
+    </div>
+    <div class="card">
       <h3>الحساب</h3>
       <p>مسجّل باسم: <b>${esc(state.user?.email || '')}</b></p>
       <div class="row">
@@ -70,6 +75,7 @@ export async function render(view, ctx) {
     toast('تم الحفظ');
     ctx.refresh();
   });
+  $('#backupBtn').onclick = (e) => busy(e.target, backup);
   $('#chPass').onclick = (e) => busy(e.target, async () => {
     const p = $('#newPass').value;
     if (p.length < 6) throw new Error('كلمة المرور لازم 6 أحرف على الأقل');
@@ -77,4 +83,38 @@ export async function render(view, ctx) {
     if (error) throw new Error(error.message);
     toast('تم تغيير كلمة المرور');
   });
+}
+
+const BACKUP_TABLES = [
+  ['currencies', 'العملات'], ['accounts', 'الحسابات'], ['transactions', 'الحركات المالية'], ['parties', 'العملاء والموردين'],
+  ['employees', 'الموظفين'], ['materials', 'المواد'], ['products', 'المنتجات'], ['variants', 'الأحجام'],
+  ['purchases', 'المشتريات'], ['purchase_items', 'بنود المشتريات'], ['batches', 'الدفعات'], ['batch_items', 'أحجام الدفعات'],
+  ['batch_materials', 'مواد الدفعات'], ['batch_costs', 'أجور ونثريات'], ['sales', 'المبيعات'], ['sale_items', 'بنود المبيعات'],
+  ['sale_lots', 'سحب الدفعات'], ['sale_returns', 'المرتجعات'], ['sale_return_items', 'بنود المرتجعات'], ['sale_return_lots', 'مرتجع الدفعات'],
+  ['stock_adjustments', 'عينات وهدايا وجرد'], ['adjustment_lots', 'سحب العينات'], ['experiments', 'التجارب'], ['experiment_items', 'مواد التجارب'],
+  ['recipes', 'التركيبات'], ['recipe_versions', 'نسخ التركيبات'], ['recipe_items', 'مواد التركيبات'], ['rate_history', 'سجل الأسعار'],
+];
+
+async function fetchAll(table) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const rows = await q(sb.from(table).select('*').order('id', { ascending: true }).range(from, from + 999));
+    out.push(...rows);
+    if (rows.length < 1000) break;
+  }
+  return out;
+}
+
+async function backup() {
+  const XLSX = await import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm');
+  const wb = XLSX.utils.book_new();
+  for (const [t, name] of BACKUP_TABLES) {
+    let rows;
+    if (t === 'currencies') rows = await q(sb.from(t).select('*'));
+    else rows = await fetchAll(t);
+    const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ '': 'فارغ' }]);
+    XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
+  }
+  XLSX.writeFile(wb, `tsh-backup-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  toast('تم تنزيل النسخة الاحتياطية');
 }

@@ -49,7 +49,7 @@ export async function render(view, ctx) {
       const a = accountById(t.account_id);
       if (t.direction === 'in') tin += Number(t.amount_sar); else tout += Number(t.amount_sar);
       const who = t.parties?.name || t.employees?.name || '';
-      const canDel = MANUAL_KINDS.includes(t.kind) && !t.sale_id && !t.purchase_id && !t.batch_id && !t.experiment_id;
+      const canDel = MANUAL_KINDS.includes(t.kind) && !t.sale_id && !t.purchase_id && !t.batch_id && !t.experiment_id && !t.return_id;
       return `<tr>
         <td>${t.date}</td>
         <td>${esc(a?.name || '')}</td>

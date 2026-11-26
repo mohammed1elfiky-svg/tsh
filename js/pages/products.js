@@ -1,5 +1,6 @@
 import { sb, q, state, sar, money, fromSar } from '../api.js';
-import { $, $$, esc, num, modal, toast, busy, confirmDlg, emptyRow } from '../ui.js';
+import { $, $$, esc, num, round, modal, toast, busy, confirmDlg, emptyRow, options, printModal } from '../ui.js';
+import { CUR_DECIMALS } from '../api.js';
 
 export async function render(view, ctx) {
   // آخر تكلفة لكل حجم (من آخر دفعة)
@@ -10,7 +11,7 @@ export async function render(view, ctx) {
   view.innerHTML = `
     <div class="page-head">
       <h1>المنتجات والأسعار</h1>
-      <div class="actions"><button class="btn" id="bAdd">+ عطر جديد</button></div>
+      <div class="actions"><button class="btn" id="bAdd">+ عطر جديد</button><button class="btn light" id="bPrices">📄 قائمة الأسعار</button></div>
     </div>
     <p class="muted small">لكل عطر أحجام، ولكل حجم سعر رسمي وسعر وكلاء بالريال السعودي. عند البيع بعملة ثانية يتحوّل السعر تلقائياً بسعر الصرف.</p>
     <div id="pList"></div>`;
@@ -51,6 +52,42 @@ export async function render(view, ctx) {
     }
   });
   $('#bAdd').onclick = () => editDlg(null, ctx);
+  $('#bPrices').onclick = priceList;
+}
+
+function priceList() {
+  const m = modal('قائمة الأسعار', `
+    <div class="row no-print">
+      <div class="f"><label>السعر</label><select id="plType"><option value="official">السعر الرسمي</option><option value="agent">سعر الوكلاء</option></select></div>
+      <div class="f"><label>العملة</label><select id="plCur">${options(state.currencies, 'code', (c) => c.name, 'SAR')}</select></div>
+    </div>
+    <div id="plOut" style="margin-top:12px"></div>`, { wide: true, footer: '<button class="btn" data-print>طباعة / حفظ PDF</button><button class="btn light" data-wa>إرسال كنص واتساب</button><button class="btn light" data-close>إغلاق</button>' });
+  const b = m.body;
+  const data = () => {
+    const type = b.querySelector('#plType').value, cur = b.querySelector('#plCur').value;
+    const d = CUR_DECIMALS[cur] ?? 2;
+    return { type, cur, list: state.products.filter((p) => p.active).map((p) => ({
+      name: p.name,
+      sizes: state.variants.filter((v) => v.product_id === p.id && v.active).map((v) => ({ size: v.size_ml, price: round(fromSar(type === 'agent' ? v.price_agent : v.price_official, cur), d) })),
+    })).filter((p) => p.sizes.length) };
+  };
+  const draw = () => {
+    const { type, cur, list } = data();
+    b.querySelector('#plOut').innerHTML = `
+      <div class="invoice-head"><div><h2 style="margin:0">قائمة الأسعار</h2><div>${type === 'agent' ? 'أسعار الوكلاء' : 'الأسعار'}</div><div class="small">${new Date().toISOString().slice(0, 10)}</div></div><img src="assets/logo.jpg"></div>
+      <table><thead><tr><th>العطر</th><th>الحجم</th><th class="num">السعر</th></tr></thead><tbody>
+      ${list.map((p) => p.sizes.map((s, i) => `<tr>${i === 0 ? `<td rowspan="${p.sizes.length}"><b>${esc(p.name)}</b></td>` : ''}<td>${num(s.size)} مل</td><td class="num">${money(s.price, cur)}</td></tr>`).join('')).join('')}
+      </tbody></table>`;
+  };
+  b.addEventListener('change', draw);
+  draw();
+  m.el.querySelector('[data-print]').onclick = printModal;
+  m.el.querySelector('[data-wa]').onclick = () => {
+    const { type, cur, list } = data();
+    const txt = [`🖤 تش للعطور — ${type === 'agent' ? 'أسعار الوكلاء' : 'قائمة الأسعار'}`, '',
+      ...list.map((p) => `*${p.name}*\n` + p.sizes.map((s) => `  ${num(s.size)} مل: ${money(s.price, cur)}`).join('\n')), '', 'للطلب راسلنا 🌹'].join('\n');
+    window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank');
+  };
 }
 
 function editDlg(p, ctx) {
